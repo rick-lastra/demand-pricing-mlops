@@ -107,7 +107,9 @@ def generate_synthetic_data(
                 0.0,
             )
 
-            raw_price = prod.base_price * regime_blocks * organic_price_noise * (1.0 - promo_discount)
+            raw_price = (
+                prod.base_price * regime_blocks * organic_price_noise * (1.0 - promo_discount)
+            )
             # Enforce floor above unit_cost * 1.05 so prices stay economically valid
             price = np.maximum(raw_price, prod.unit_cost * 1.05).round(2)
             discount_pct = np.clip((prod.base_price - price) / prod.base_price, 0.0, 0.5).round(4)
