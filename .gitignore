@@ -223,11 +223,11 @@ __marimo__/
 .streamlit/secrets.toml
 
 # Project data, MLflow & generated artifacts
-data/
-mlruns/
-mlartifacts/
-mlflow.db
-reports/
-artifacts/
+/data/
+/mlruns/
+/mlartifacts/
+/mlflow.db
+/reports/
+/artifacts/
 *.duckdb
 *.duckdb.wal
