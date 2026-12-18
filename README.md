@@ -1,6 +1,6 @@
 # `demand-pricing-mlops`
 
-> End-to-end **Demand Forecasting, Price Elasticity, Inventory/Pricing Optimization & MLOps** platform built in Python 3.12 — from SQL feature engineering in DuckDB to a containerized FastAPI service designed for near-\$0/month deployment on **Azure for Students**.
+> Plataforma end-to-end de **Pronóstico de Demanda, Elasticidad de Precio, Optimización Matemática de Precios/Inventario y MLOps** en Python 3.12 — diseñada para traducir ciencia de datos en impacto medible de margen bruto y desplegarse con costo ~$0/mes en **Azure for Students**.
 
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![DuckDB](https://img.shields.io/badge/DuckDB-SQL%20CTEs%20%26%20Windows-FFF000?logo=duckdb&logoColor=black)
@@ -11,7 +11,45 @@
 
 ---
 
-## Arquitectura End-to-End
+## 1. Resumen Ejecutivo
+
+En retail y e-commerce, fijar precios estáticos o decidir descuentos de forma intuitiva destruye margen en productos inelásticos y genera quiebres de stock en productos de alta rotación. Este repositorio implementa un sistema completo que conecta **ingeniería de datos en SQL**, **Machine Learning temporal**, **econometría de precios**, **Investigación de Operaciones (MILP)** y **observabilidad MLOps** en un servicio REST listo para producción.
+
+### Impacto de Negocio: Precio Estático vs. Optimización Dinámica (Horizonte 7 días · 15 SKUs · 3 Regiones)
+
+| Política de Precios e Inventario | Ingresos (7 días) | Margen Bruto (7 días) | Lift vs. Precio Estático | Riesgo / Incertidumbre |
+| :--- | :---: | :---: | :---: | :--- |
+| **Precio estático (`base_price`)** | `$1,242,300` | `$509,750` | — (Referencia) | Baseline sin ajuste por elasticidad ni escasez |
+| **Optimización dinámica (PuLP MILP determinístico)** | **`$1,276,796`** | **`$622,292`** | **`+$112,542` (`+22.08%`)** | Óptimo global bajo demanda esperada y restricciones activas |
+| **Optimización dinámica — Monte Carlo P50 (Mediana)** | `$1,161,073` | **`$566,253`** | **`+$56,503` (`+11.08%`)** | **`100%`** prob. de superar el margen estático (1,000 escenarios) |
+| **Intervalo de confianza Monte Carlo (P10 – P90)** | `$1.12M – $1.20M` | **`$546,264 – $583,151`** | **`+7.16%` a `+14.40%`** | Incluso en escenario adverso (P10) supera al precio estático |
+
+> **Nota ejecutiva sobre supuestos y riesgos:** Consulta el análisis completo de supuestos, limitaciones (qué ocurre si la elasticidad cambia bruscamente por un shock de mercado) y política de reentrenamiento en [**`docs/model_card.md`**](docs/model_card.md).
+
+---
+
+## 2. Guía Rápida para un Tercero
+
+Si estás revisando este repositorio en una entrevista técnica o quieres extenderlo, aquí tienes el mapa directo:
+
+- **¿Por dónde empiezo?**
+  1. Lee esta sección y el [Model Card (`docs/model_card.md`)](docs/model_card.md) para entender el problema, supuestos y métricas de negocio.
+  2. Revisa [`config/settings.yaml`](config/settings.yaml) (parámetros centrales) y ejecuta `make pipeline` para reproducir todo de punta a punta en `< 1 minuto`.
+- **¿Dónde se construyen las features temporales (SQL)?**
+  - En [`sql/01_staging_clean.sql`](sql/01_staging_clean.sql), [`sql/02_feature_engineering.sql`](sql/02_feature_engineering.sql) (CTEs + Window Functions sin *data leakage*) y [`sql/03_elasticity_dataset.sql`](sql/03_elasticity_dataset.sql), ejecutados por [`src/demand_pricing/data/warehouse.py`](src/demand_pricing/data/warehouse.py).
+- **¿Dónde se definen los modelos de ML y econometría?**
+  - **Forecasting (Walk-Forward Baseline vs. LightGBM vs. XGBoost):** [`src/demand_pricing/forecasting/train_models.py`](src/demand_pricing/forecasting/train_models.py) y [`validation.py`](src/demand_pricing/forecasting/validation.py).
+  - **Elasticidad de precio (Log-Log OLS `HC3`):** [`src/demand_pricing/elasticity/price_elasticity.py`](src/demand_pricing/elasticity/price_elasticity.py).
+- **¿Dónde están las reglas de negocio, optimización y Monte Carlo?**
+  - **MILP (stock, capacidad regional, margen mínimo, flag `uniform_national_price`):** [`src/demand_pricing/optimization/optimizer.py`](src/demand_pricing/optimization/optimizer.py).
+  - **Simulación de incertidumbre:** [`src/demand_pricing/optimization/monte_carlo.py`](src/demand_pricing/optimization/monte_carlo.py).
+- **¿Dónde está la API y cómo se despliega?**
+  - **FastAPI:** [`src/demand_pricing/api/main.py`](src/demand_pricing/api/main.py) (Swagger en `/docs`).
+  - **Docker y CI:** [`docker/Dockerfile`](docker/Dockerfile) (multi-stage listo para Azure Container Apps) y [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Los comandos exactos de despliegue costo ~$0/mes están en la [Sección 8](#8-instalación-ejecución--prueba).
+
+---
+
+## 3. Arquitectura
 
 ```mermaid
 flowchart LR
@@ -29,70 +67,41 @@ flowchart LR
     I --> J["Azure Container Apps (Scale-to-Zero ~$0/mes)"]
 ```
 
----
-
-## Capacidades Técnicas y Resultados
-
-### 1. Ingeniería de Features Temporal en SQL (`DuckDB`)
-- Scripts modulares en [`sql/`](sql/): limpieza y deduplicación (`ROW_NUMBER`), variables cíclicas de calendario (`sin_doy`, `cos_doy`), y CTEs encadenados con **Window Functions** estrictamente sin *data leakage* (`LAG`, `ROWS BETWEEN N PRECEDING AND 1 PRECEDING`).
-- Dataset de elasticidad (`03_elasticity_dataset.sql`) que filtra automáticamente días con quiebre de stock (`stockout_flag = FALSE`) para evitar sesgo por demanda censurada.
-- Validado con test automatizado de **cero data leakage** ([`tests/test_sql_features.py`](tests/test_sql_features.py)): perturbar las ventas futuras del día $T$ deja intactos los features de todos los días $< T$.
-
-### 2. Pronóstico de Demanda con Validación Temporal *Walk-Forward* + MLflow
-Evaluación en **4 folds expansivos no solapados de 14 días** (sin mezcla temporal):
-
-| Modelo | WAPE | MAE | RMSE | Bias | Resultado |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| `seasonal_baseline` (`same_dow_mean_4w`) | `21.66%` | `10.967` | `15.680` | `-4.93%` | Referencia |
-| **`lightgbm`** | **`16.27%`** | **`8.240`** | **`11.194`** | `-0.53%` | **Campeón (~25% menos error)** |
-| `xgboost` | `16.45%` | `8.331` | `11.271` | `-0.02%` | Muy competitivo |
-
-![Comparativa Walk-Forward en MLflow](docs/images/mlflow_forecasting.png)
-
-### 3. Estimación de Elasticidad Precio-Demanda (`statsmodels` Log-Log OLS)
-Modelo por SKU con errores estándar robustos a heterocedasticidad (**`HC3`**), controlando por promociones, precio de competencia, efectos fijos de región y estacionalidad semanal/mensual:
-
-- **15/15 SKUs** con elasticidad negativa y estadísticamente significativa ($p < 0.001$).
-- **Error medio absoluto vs. *ground truth*:** `MAE = 0.0738` (cobertura IC 95% de `86.7%`).
-- **Elasticidad cruzada (competencia):** `+0.255` (vs. `+0.250` real) · **$R^2$ promedio:** `0.698`.
-
-![Experimento de Elasticidad en MLflow](docs/images/mlflow_elasticity.png)
-
-### 4. Optimización Matemática de Precios e Inventario (`PuLP 4 + HiGHS`) + Monte Carlo
-- **MILP linealizado exacto** sobre una grilla discreta de precios candidatos por SKU, sujeto a restricciones de **stock global por SKU**, **capacidad de bodega por región** y **margen mínimo**, con flag `uniform_national_price` para alternar entre precio regional y precio único nacional.
-- **Resultado (horizonte 7 días, 45 SKU-regiones):** ganancia de `\$509,750` (precio base) → **`\$622,292`** (**`+22.08%`** / `+\$112,542`).
-- **Simulación Monte Carlo (1,000 escenarios):** propaga la incertidumbre de elasticidad ($\text{SE}_{\text{HC3}}$) y el error residual del modelo campeón → Ganancia **P10 `\$546,264` · P50 `\$566,253` · P90 `\$583,151`** (`100%` de probabilidad de superar la ganancia base).
-
-![Respuesta de Optimización y Monte Carlo en Swagger UI](docs/images/swagger_optimize.png)
-
-### 5. Monitoreo de Drift y Desempeño (`Evidently 0.7`)
-Comparación de los últimos 30 días frente a la ventana de referencia de 180 días (`DataDriftPreset` + `RegressionPreset`). En diciembre detecta *covariate shift* estacional (`6/11` columnas) confirmando que el error de pronóstico se mantiene estable (**WAPE** `14.84%` → `14.17%`).
-
-![Evidently Drift Report - Resumen](docs/images/evidently_drift_a.png)
-![Evidently Drift Report - Features](docs/images/evidently_drift_b.png)
-![Evidently Drift Report - Regression Performance](docs/images/evidently_drift_c.png)
-
-### 6. API REST (`FastAPI`) y Empaquetado Docker Multi-Stage
-Endpoints servidos en `/docs`:
-- `GET /health` — *probe* de estado para Azure Container Apps.
-- `POST /predict/demand` — pronóstico de demanda, ingresos y margen por SKU/región/precio/fecha.
-- `POST /optimize/pricing` — optimización MILP en tiempo real + simulación Monte Carlo.
-- `GET /monitoring/summary` y `GET /monitoring/report` — resumen JSON y dashboard HTML de Evidently.
-
-![Swagger UI FastAPI](docs/images/swagger_api.png)
+### Decisiones Arquitectónicas Clave
+- **Linealización MILP sobre grilla discreta de precios:** permite incorporar la curva no lineal log-log $Q(p) = Q_0 (p/p_0)^{\hat{\beta}}$ dentro de un problema lineal entero mixto exacto en `PuLP 4 + HiGHS`, garantizando optimalidad global y cumplimiento estricto de restricciones de negocio.
+- **Separación de demanda censurada:** el dataset de elasticidad excluye días con `stockout_flag = TRUE` para evitar subestimar la sensibilidad al precio.
+- **Arquitectura *scale-to-zero* en Azure:** los artefactos de inferencia (`< 20 MB`) se empaquetan en la imagen Docker y se publican en `ghcr.io`, eliminando costos fijos de bases de datos, VMs o Azure Container Registry.
 
 ---
 
-## Estructura del Repositorio
+## 4. Tecnologías Utilizadas
+
+| Capa | Tecnologías | Propósito |
+| :--- | :--- | :--- |
+| **Datos & SQL** | `DuckDB`, `pandas`, `pyarrow` | Almacén analítico local, CTEs, Window Functions sin *leakage* y exportación Parquet |
+| **Forecasting & Econometría** | `LightGBM`, `XGBoost`, `scikit-learn`, `statsmodels` | Pronóstico *walk-forward* multi-modelo y regresión log-log con SE robustos `HC3` |
+| **Optimización & Riesgo** | `PuLP 4`, `HiGHS (highspy)`, `NumPy` | Programación lineal entera mixta (MILP) y simulación Monte Carlo vectorizada |
+| **MLOps & Observabilidad** | `MLflow`, `Evidently 0.7` | Tracking de experimentos/artefactos y reportes de *Data Drift* y desempeño |
+| **Serving, CI & Cloud** | `FastAPI`, `Uvicorn`, `Pydantic v2`, `Docker`, `GitHub Actions`, `Azure Container Apps` | API REST tipada, empaquetado multi-stage, CI automatizado (`ruff` + `pytest`) y despliegue *serverless* |
+
+---
+
+## 5. Estructura del Proyecto
 
 ```text
 demand-pricing-mlops/
 ├── .github/workflows/ci.yml        # CI: ruff + pytest + Docker multi-stage build
 ├── config/settings.yaml            # Configuración centralizada (validada con Pydantic)
 ├── docker/Dockerfile               # Imagen multi-stage slim (uv + libgomp1 + non-root)
-├── docs/images/                    # Capturas de MLflow, Evidently y Swagger UI
-├── sql/                            # 01_staging_clean, 02_feature_engineering, 03_elasticity_dataset
+├── docs/
+│   ├── model_card.md               # Model Card ejecutiva (supuestos, riesgos, limitaciones)
+│   └── images/                     # Capturas de MLflow, Evidently y Swagger UI
+├── sql/
+│   ├── 01_staging_clean.sql        # Limpieza, deduplicación y calendario cíclico
+│   ├── 02_feature_engineering.sql  # CTEs + Window Functions (cero data leakage)
+│   └── 03_elasticity_dataset.sql   # Vista log-log excluyendo quiebres de stock
 ├── src/demand_pricing/
+│   ├── config.py                   # Carga tipada con Pydantic
 │   ├── data/                       # Generador sintético + orquestador DuckDB
 │   ├── forecasting/                # Walk-forward CV, Seasonal Baseline, LightGBM, XGBoost
 │   ├── elasticity/                 # Log-log OLS con statsmodels (HC3)
@@ -100,7 +109,7 @@ demand-pricing-mlops/
 │   ├── monitoring/                 # Reportes de drift con Evidently 0.7
 │   ├── api/                        # FastAPI app + esquemas Pydantic
 │   └── pipelines/                  # Orquestador end-to-end (run_all.py)
-├── tests/                          # Suite pytest (SQL leakage, forecasting, elasticity, opt, monitoring, API)
+├── tests/                          # 16 tests: SQL leakage, forecasting, elasticity, opt, monitoring, API
 ├── Makefile
 ├── pyproject.toml
 └── uv.lock
@@ -108,46 +117,69 @@ demand-pricing-mlops/
 
 ---
 
-## Quickstart Local (WSL Ubuntu / Linux)
+## 6. Evidencias de Observabilidad
 
-**Prerrequisitos:** Python 3.12, [`uv`](https://docs.astral.sh/uv/) y `libgomp1` (`sudo apt-get install -y libgomp1`).
+### Tracking de Experimentos en MLflow (`demand-forecasting` y `price-elasticity`)
+![Comparativa Walk-Forward en MLflow](docs/images/mlflow_forecasting.png)
+![Experimento de Elasticidad en MLflow](docs/images/mlflow_elasticity.png)
 
+### Monitoreo de Data Drift y Desempeño con Evidently 0.7
+![Evidently Drift Report - Resumen](docs/images/evidently_drift_a.png)
+![Evidently Drift Report - Features](docs/images/evidently_drift_b.png)
+![Evidently Drift Report - Regression Performance](docs/images/evidently_drift_c.png)
+
+### API REST (`FastAPI` Swagger UI) y Optimización en Vivo
+![Swagger UI FastAPI](docs/images/swagger_api.png)
+![Respuesta de Optimización y Monte Carlo en Swagger UI](docs/images/swagger_optimize.png)
+
+---
+
+## 7. Requisitos
+
+- **Sistema operativo:** Linux / WSL Ubuntu (probado en Ubuntu + Python 3.12).
+- **Dependencias de sistema:** `libgomp1` (requerido por LightGBM y XGBoost):
+  ```bash
+  sudo apt-get update && sudo apt-get install -y libgomp1
+  ```
+- **Gestor de paquetes:** [`uv`](https://docs.astral.sh/uv/) (Python 3.12).
+- **Opcional:** Docker (para construir/probar el contenedor) y Azure CLI (`az`) para desplegar en Azure for Students.
+
+---
+
+## 8. Instalación, Ejecución & Prueba
+
+### 8.1 Instalación y Ejecución Local
 ```bash
-# 1. Instalar dependencias y paquete en modo editable
+# 1. Clonar e instalar dependencias exactas desde uv.lock
 uv sync
 
-# 2. Ejecutar el pipeline completo (datos -> DuckDB -> forecasting -> elasticidad -> PuLP -> Evidently)
+# 2. Ejecutar el pipeline completo (Datos -> DuckDB -> Forecasting -> Elasticidad -> PuLP -> Evidently)
 make pipeline
 
 # 3. Explorar experimentos en MLflow UI (http://127.0.0.1:5000)
 uv run mlflow ui --backend-store-uri sqlite:///mlflow.db
 
-# 4. Levantar la API FastAPI (Swagger en http://127.0.0.1:8000/docs)
+# 4. Levantar la API FastAPI (Swagger en http://127.0.0.1:8000/docs y Evidently en /monitoring/report)
 make api
-
-# 5. Ejecutar linter y suite completa de tests
-make lint
-make test
 ```
 
-### Probar con Docker
+### 8.2 Pruebas Automatizadas y Linter
+```bash
+make lint   # uv run ruff check src tests
+make test   # uv run pytest -v (16 tests unitarios y de integración)
+```
+
+### 8.3 Contenedor Docker Multi-Stage
 ```bash
 make docker-build
 docker run --rm -p 8000:8000 demand-pricing-api:latest
 ```
 
----
-
-## Despliegue Costo ~\$0/mes en Azure for Students
-
-Para no consumir los \$100 USD de crédito de **Azure for Students**, esta arquitectura evita recursos 24/7 (VMs, AKS, Azure SQL, ACR):
-
-1. **Registry gratuito:** publica la imagen en **GitHub Container Registry (`ghcr.io`)** en lugar de pagar Azure Container Registry (~\$5/mes).
-2. **Compute *scale-to-zero*:** usa **Azure Container Apps (plan Consumption)** con `min-replicas 0` y `max-replicas 1` (la capa gratuita mensual incluye 180,000 vCPU-s, 360,000 GiB-s y 2M de requests).
-3. **Sin storage externo:** el `Dockerfile` empaqueta los artefactos ligeros de inferencia (`< 20 MB`) directamente en la imagen.
+### 8.4 Despliegue Costo ~$0/mes en Azure for Students
+Usa **GitHub Container Registry (`ghcr.io`)** (gratis) + **Azure Container Apps (Consumption)** con *scale-to-zero* (`min-replicas 0`, capa gratuita mensual de 180k vCPU-s, 360k GiB-s y 2M requests):
 
 ```bash
-# 1. Autenticar y subir imagen a GitHub Container Registry (ghcr.io)
+# 1. Publicar imagen en GitHub Container Registry (evita ~$5/mes de Azure Container Registry)
 docker tag demand-pricing-api:latest ghcr.io/<TU_USUARIO>/demand-pricing-api:latest
 docker push ghcr.io/<TU_USUARIO>/demand-pricing-api:latest
 
@@ -159,7 +191,7 @@ az containerapp env create \
   --resource-group rg-demand-pricing \
   --location eastus
 
-# 3. Desplegar API con scale-to-zero (min-replicas=0, max-replicas=1)
+# 3. Desplegar API con scale-to-zero y tope de 1 réplica
 az containerapp create \
   --name demand-pricing-api \
   --resource-group rg-demand-pricing \
@@ -171,4 +203,32 @@ az containerapp create \
   --min-replicas 0 --max-replicas 1
 ```
 
-> **Guardrail recomendado:** crea una alerta de presupuesto en **Azure Cost Management** en **\$1 USD** y **\$5 USD** para recibir notificación inmediata ante cualquier tráfico inesperado.
+> **Guardrail financiero:** configura alertas en **Azure Cost Management** en **`$1 USD`** y **`$5 USD`**.
+
+---
+
+## 9. Validación & Resultados
+
+### 9.1 Pronóstico de Demanda (*Walk-Forward* · 4 folds de 14 días)
+| Modelo | WAPE | MAE | RMSE | Bias | Estado |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| `seasonal_baseline` | `21.66%` | `10.967` | `15.680` | `-4.93%` | Referencia |
+| **`lightgbm`** | **`16.27%`** | **`8.240`** | **`11.194`** | **`-0.53%`** | **Campeón (~25% menos error)** |
+| `xgboost` | `16.45%` | `8.331` | `11.271` | `-0.02%` | Competitivo |
+
+### 9.2 Elasticidad Precio-Demanda (`statsmodels` Log-Log OLS `HC3`)
+- **Significancia:** `100%` (15/15 SKUs con elasticidad negativa y $p < 0.001$).
+- **Recuperación vs. *ground truth*:** `MAE = 0.0738` · cobertura IC 95% de `86.7%` · **$R^2$ promedio:** `0.698`.
+- **Elasticidad cruzada (competidor):** `+0.255` (frente a `+0.250` real).
+
+### 9.3 Monitoreo de Drift (`Evidently 0.7`)
+- En la ventana más reciente (30 días de diciembre vs. 180 días previos), Evidently detectó *covariate shift* estacional (`6/11` columnas, `54.5%`) confirmando a la vez que la precisión del modelo se mantuvo intacta (**WAPE** `14.84%` → **`14.17%`**, `wape_delta = -0.0066`).
+
+### 9.4 Cobertura de Suite de Pruebas (`pytest` + CI)
+Todos los **16 tests** pasan en verde local y en GitHub Actions:
+- `tests/test_sql_features.py` (3): esquema, exclusión de stockouts y **cero data leakage** perturbando fechas futuras.
+- `tests/test_forecasting.py` (3): orden temporal estricto, métricas y superioridad de LightGBM/XGBoost sobre baseline.
+- `tests/test_elasticity.py` (1): signo negativo, significancia estadística y recuperación del *ground truth*.
+- `tests/test_optimization.py` (3): restricciones de stock/capacidad/margen, flag `uniform_national_price` y cuantiles Monte Carlo.
+- `tests/test_monitoring.py` (1): reporte normal + detección de drift bajo shock controlado.
+- `tests/test_api.py` (5): endpoints `/health`, `/predict/demand`, error `404`, `/optimize/pricing`, `/monitoring/summary` y `/monitoring/report`.
