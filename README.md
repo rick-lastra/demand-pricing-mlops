@@ -28,24 +28,17 @@ En retail y e-commerce, fijar precios estáticos o decidir descuentos de forma i
 
 ---
 
-## 2. Guía Rápida para un Tercero
+## 2. Guía Rápida
 
-Si estás revisando este repositorio en una entrevista técnica o quieres extenderlo, aquí tienes el mapa directo:
-
-- **¿Por dónde empiezo?**
-  1. Lee esta sección y el [Model Card (`docs/model_card.md`)](docs/model_card.md) para entender el problema, supuestos y métricas de negocio.
-  2. Revisa [`config/settings.yaml`](config/settings.yaml) (parámetros centrales) y ejecuta `make pipeline` para reproducir todo de punta a punta en `< 1 minuto`.
-- **¿Dónde se construyen las features temporales (SQL)?**
-  - En [`sql/01_staging_clean.sql`](sql/01_staging_clean.sql), [`sql/02_feature_engineering.sql`](sql/02_feature_engineering.sql) (CTEs + Window Functions sin *data leakage*) y [`sql/03_elasticity_dataset.sql`](sql/03_elasticity_dataset.sql), ejecutados por [`src/demand_pricing/data/warehouse.py`](src/demand_pricing/data/warehouse.py).
-- **¿Dónde se definen los modelos de ML y econometría?**
-  - **Forecasting (Walk-Forward Baseline vs. LightGBM vs. XGBoost):** [`src/demand_pricing/forecasting/train_models.py`](src/demand_pricing/forecasting/train_models.py) y [`validation.py`](src/demand_pricing/forecasting/validation.py).
-  - **Elasticidad de precio (Log-Log OLS `HC3`):** [`src/demand_pricing/elasticity/price_elasticity.py`](src/demand_pricing/elasticity/price_elasticity.py).
-- **¿Dónde están las reglas de negocio, optimización y Monte Carlo?**
-  - **MILP (stock, capacidad regional, margen mínimo, flag `uniform_national_price`):** [`src/demand_pricing/optimization/optimizer.py`](src/demand_pricing/optimization/optimizer.py).
-  - **Simulación de incertidumbre:** [`src/demand_pricing/optimization/monte_carlo.py`](src/demand_pricing/optimization/monte_carlo.py).
-- **¿Dónde está la API y cómo se despliega?**
-  - **FastAPI:** [`src/demand_pricing/api/main.py`](src/demand_pricing/api/main.py) (Swagger en `/docs`).
-  - **Docker y CI:** [`docker/Dockerfile`](docker/Dockerfile) (multi-stage listo para Azure Container Apps) y [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Los comandos exactos de despliegue costo ~$0/mes están en la [Sección 8](#8-instalación-ejecución--prueba).
+| Pregunta | Respuesta |
+| :--- | :--- |
+| **¿Por dónde empiezo?** | Ejecuta `make pipeline` (o `uv run python -m demand_pricing.pipelines.run_all`) para correr todo el flujo end-to-end en local (`< 1 min`). |
+| **¿Dónde se define la configuración y los hiperparámetros?** | [`config/settings.yaml`](config/settings.yaml) (validado con Pydantic en [`src/demand_pricing/config.py`](src/demand_pricing/config.py)): datos, folds *walk-forward*, LightGBM, XGBoost, elasticidad y reglas de optimización. |
+| **¿Dónde se construyen las features temporales (SQL)?** | [`sql/01_staging_clean.sql`](sql/01_staging_clean.sql), [`sql/02_feature_engineering.sql`](sql/02_feature_engineering.sql) (CTEs + Window Functions sin *data leakage*) y [`sql/03_elasticity_dataset.sql`](sql/03_elasticity_dataset.sql), ejecutados en DuckDB por [`warehouse.py`](src/demand_pricing/data/warehouse.py). |
+| **¿Dónde se definen los modelos de ML y econometría?** | Forecasting *walk-forward* en [`train_models.py`](src/demand_pricing/forecasting/train_models.py) + [`validation.py`](src/demand_pricing/forecasting/validation.py); elasticidad log-log OLS (`HC3`) en [`price_elasticity.py`](src/demand_pricing/elasticity/price_elasticity.py). |
+| **¿Dónde están las reglas de negocio, optimización y Monte Carlo?** | MILP (`PuLP 4 + HiGHS` con flag `uniform_national_price`) en [`optimizer.py`](src/demand_pricing/optimization/optimizer.py) y simulación de incertidumbre en [`monte_carlo.py`](src/demand_pricing/optimization/monte_carlo.py). |
+| **¿Dónde está el monitoreo de drift y supuestos del modelo?** | Reportes Evidently en [`drift_report.py`](src/demand_pricing/monitoring/drift_report.py) y documentación de supuestos/riesgos en [`docs/model_card.md`](docs/model_card.md). |
+| **¿Cómo se expone y despliega?** | API FastAPI en [`main.py`](src/demand_pricing/api/main.py) (`make api` → `/docs`), empaquetada en [`docker/Dockerfile`](docker/Dockerfile) con CI en [`.github/workflows/ci.yml`](.github/workflows/ci.yml) y guía costo ~`$0/mes` en la [Sección 8](#8-instalación-ejecución--prueba). |
 
 ---
 
@@ -232,3 +225,11 @@ Todos los **16 tests** pasan en verde local y en GitHub Actions:
 - `tests/test_optimization.py` (3): restricciones de stock/capacidad/margen, flag `uniform_national_price` y cuantiles Monte Carlo.
 - `tests/test_monitoring.py` (1): reporte normal + detección de drift bajo shock controlado.
 - `tests/test_api.py` (5): endpoints `/health`, `/predict/demand`, error `404`, `/optimize/pricing`, `/monitoring/summary` y `/monitoring/report`.
+
+---
+
+## 10. Contacto y Créditos
+
+- **Autor:** Ricardo Alejandro Lastra Dueñas
+- **Caso de Uso:** Pronóstico de Demanda, Elasticidad de Precio, Optimización Matemática de Precios/Inventario y MLOps
+- **Fecha:** Diciembre 2026
