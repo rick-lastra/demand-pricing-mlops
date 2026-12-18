@@ -126,6 +126,12 @@ demand-pricing-mlops/
 ![Swagger UI FastAPI](docs/images/swagger_api.png)
 ![Respuesta de Optimización y Monte Carlo en Swagger UI](docs/images/swagger_optimize.png)
 
+### Despliegue Verificado en Azure Container Apps (`mexicocentral`)
+> *Despliegue validado en vivo vía HTTPS desde `ghcr.io/rick-lastra/demand-pricing-api:latest` con política scale-to-zero (`min-replicas: 0`, `max-replicas: 1`) y posteriormente dado de baja (`az group delete`) para conservar créditos de Azure for Students en `$0`.*
+
+![Azure Container App Overview](docs/images/azure_container_app.png)
+![Swagger UI corriendo en vivo en Azure Container Apps](docs/images/azure_live_swagger.png)
+
 ---
 
 ## 7. Requisitos
@@ -173,17 +179,19 @@ docker run --rm -p 8000:8000 demand-pricing-api:latest
 Usa **GitHub Container Registry (`ghcr.io`)** (gratis) + **Azure Container Apps (Consumption)** con *scale-to-zero* (`min-replicas 0`, capa gratuita mensual de 180k vCPU-s, 360k GiB-s y 2M requests):
 
 ```bash
-# 1. Publicar imagen en GitHub Container Registry (evita ~$5/mes de Azure Container Registry)
-docker tag demand-pricing-api:latest ghcr.io/<TU_USUARIO>/demand-pricing-api:latest
-docker push ghcr.io/<TU_USUARIO>/demand-pricing-api:latest
+# 1. La imagen se publica automáticamente en ghcr.io vía GitHub Actions (ci.yml)
+#    (o manualmente con: docker push ghcr.io/<TU_USUARIO>/demand-pricing-api:latest)
 
-# 2. Crear Resource Group y entorno de Azure Container Apps
+# 2. Consultar regiones permitidas en Azure for Students y crear Resource Group + entorno
 az login
-az group create --name rg-demand-pricing --location eastus
+az policy assignment list --query "[].parameters.listOfAllowedLocations.value" -o json
+
+az group create --name rg-demand-pricing --location mexicocentral
 az containerapp env create \
   --name env-demand-pricing \
   --resource-group rg-demand-pricing \
-  --location eastus
+  --location mexicocentral \
+  --logs-destination none
 
 # 3. Desplegar API con scale-to-zero y tope de 1 réplica
 az containerapp create \
@@ -195,6 +203,9 @@ az containerapp create \
   --ingress external \
   --cpu 0.5 --memory 1.0Gi \
   --min-replicas 0 --max-replicas 1
+
+# 4. (Opcional) Dar de baja todo al terminar una demo para costo $0 absoluto
+az group delete --name rg-demand-pricing --yes --no-wait
 ```
 
 > **Guardrail financiero:** configura alertas en **Azure Cost Management** en **`$1 USD`** y **`$5 USD`**.
