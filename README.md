@@ -2,6 +2,7 @@
 
 > Plataforma end-to-end de **Pronóstico de Demanda, Elasticidad de Precio, Optimización Matemática de Precios/Inventario y MLOps** en Python 3.12 — diseñada para traducir ciencia de datos en impacto medible de margen bruto y desplegarse con costo ~$0/mes en **Azure for Students**.
 
+[![CI](https://github.com/rick-lastra/demand-pricing-mlops/actions/workflows/ci.yml/badge.svg)](https://github.com/rick-lastra/demand-pricing-mlops/actions/workflows/ci.yml)
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![DuckDB](https://img.shields.io/badge/DuckDB-SQL%20CTEs%20%26%20Windows-FFF000?logo=duckdb&logoColor=black)
 ![LightGBM & XGBoost](https://img.shields.io/badge/Forecasting-LightGBM%20%2B%20XGBoost-2E7D32)
